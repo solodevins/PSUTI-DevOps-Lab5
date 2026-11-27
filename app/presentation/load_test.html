@@ -1,0 +1,293 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Нагрузочное тестирование API</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: 30px;
+    background: #101827;
+    color: #e5e7eb;
+    font-family: Arial, sans-serif;
+}
+.container { max-width: 1100px; margin: auto; }
+h1 { margin-bottom: 8px; }
+.subtitle { color: #9ca3af; margin-bottom: 28px; }
+.panel {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 22px;
+    margin-bottom: 20px;
+}
+.settings {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 18px;
+}
+label { display: block; margin-bottom: 8px; color: #cbd5e1; }
+input, select {
+    width: 100%;
+    padding: 12px;
+    background: #0f172a;
+    color: white;
+    border: 1px solid #475569;
+    border-radius: 6px;
+}
+.buttons { display: flex; gap: 12px; margin-top: 22px; }
+button {
+    padding: 12px 24px;
+    border: 0;
+    border-radius: 6px;
+    color: white;
+    cursor: pointer;
+    font-weight: bold;
+}
+#start { background: #2563eb; }
+#stop { background: #dc2626; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.status { margin-top: 18px; color: #93c5fd; }
+.metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+}
+.metric {
+    background: #0f172a;
+    border-radius: 8px;
+    padding: 18px;
+}
+.metric small { color: #94a3b8; display: block; }
+.metric strong { display: block; font-size: 27px; margin-top: 10px; }
+canvas { width: 100%; height: 280px; }
+</style>
+</head>
+<body>
+<div class="container">
+    <h1>Нагрузочное тестирование API</h1>
+    <div class="subtitle">Kazan Events · Вариант 17</div>
+
+    <div class="panel">
+        <h2>Параметры тестирования</h2>
+        <div class="settings">
+            <div>
+                <label for="endpoint">API endpoint</label>
+                <select id="endpoint">
+                    <option value="/api/v1/events?page=1&page_size=25&sort=starts_at">
+                        Список событий
+                    </option>
+                    <option value="/api/v1/venues?page=1&page_size=25&sort=name">
+                        Список площадок
+                    </option>
+                    <option value="/api/v1/analytics/events?group_by=none">
+                        Аналитика событий
+                    </option>
+                    <option value="/api/v1/analytics/reservations?group_by=none">
+                        Аналитика бронирований
+                    </option>
+                </select>
+            </div>
+            <div>
+                <label for="concurrency">Параллельные запросы</label>
+                <input id="concurrency" type="number" min="1" max="50" value="5">
+            </div>
+            <div>
+                <label for="duration">Длительность (секунд)</label>
+                <input id="duration" type="number" min="5" max="120" value="30">
+            </div>
+        </div>
+        <div class="buttons">
+            <button id="start">Начать тест</button>
+            <button id="stop" disabled>Остановить</button>
+        </div>
+        <div class="status" id="status">Ожидание запуска теста</div>
+    </div>
+
+    <div class="panel">
+        <h2>Результаты тестирования</h2>
+        <div class="metrics">
+            <div class="metric"><small>Всего запросов</small><strong id="total">0</strong></div>
+            <div class="metric"><small>Успешных запросов</small><strong id="success">0</strong></div>
+            <div class="metric"><small>Ошибок</small><strong id="errors">0</strong></div>
+            <div class="metric"><small>Скорость (RPS)</small><strong id="rps">0</strong></div>
+            <div class="metric"><small>Среднее время ответа</small><strong id="avg">0 мс</strong></div>
+            <div class="metric"><small>Время ответа P95</small><strong id="p95">0 мс</strong></div>
+            <div class="metric"><small>Доля ошибок</small><strong id="errorRate">0%</strong></div>
+            <div class="metric"><small>Прошло времени</small><strong id="elapsed">0 с</strong></div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Производительность во времени</h2>
+        <canvas id="chart" width="1000" height="280"></canvas>
+    </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let running = false;
+let stopRequested = false;
+let results = [];
+let samples = [];
+let startedAt = 0;
+let completed = 0;
+let successful = 0;
+let failed = 0;
+let lastSample = 0;
+
+function percentile(values, p) {
+    if (!values.length) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.ceil(p * sorted.length) - 1];
+}
+
+function updateMetrics() {
+    const elapsed = (performance.now() - startedAt) / 1000;
+    const times = results.map(x => x.time);
+    const avg = times.length
+        ? times.reduce((a, b) => a + b, 0) / times.length : 0;
+
+    $("total").textContent = completed;
+    $("success").textContent = successful;
+    $("errors").textContent = failed;
+    $("rps").textContent = elapsed > 0 ? (completed / elapsed).toFixed(2) : "0";
+    $("avg").textContent = avg.toFixed(2) + " мс";
+    $("p95").textContent = percentile(times, 0.95).toFixed(2) + " мс";
+    $("errorRate").textContent =
+        (completed ? failed / completed * 100 : 0).toFixed(2) + "%";
+    $("elapsed").textContent = elapsed.toFixed(1) + " с";
+}
+
+function drawChart() {
+    const canvas = $("chart");
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = "#475569";
+    ctx.beginPath();
+    ctx.moveTo(45, 15);
+    ctx.lineTo(45, h - 35);
+    ctx.lineTo(w - 10, h - 35);
+    ctx.stroke();
+
+    if (!samples.length) return;
+
+    const max = Math.max(1, ...samples.map(x => x.rps));
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+
+    samples.forEach((point, i) => {
+        const x = 45 + i / Math.max(1, samples.length - 1) * (w - 65);
+        const y = h - 35 - point.rps / max * (h - 65);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "13px Arial";
+    ctx.fillText("RPS: " + max.toFixed(1), 50, 20);
+}
+
+async function worker(deadline, endpoint) {
+    while (!stopRequested && performance.now() < deadline) {
+        const begin = performance.now();
+        try {
+            const response = await fetch(endpoint, {
+                method: "GET",
+                cache: "no-store"
+            });
+            await response.arrayBuffer();
+            const time = performance.now() - begin;
+
+            results.push({time});
+            completed++;
+            if (response.ok) successful++;
+            else failed++;
+        } catch (error) {
+            results.push({time: performance.now() - begin});
+            completed++;
+            failed++;
+        }
+    }
+}
+
+async function startTest() {
+    if (running) return;
+
+    const concurrency = Number($("concurrency").value);
+    const duration = Number($("duration").value);
+
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 50) {
+        alert("Количество параллельных запросов должно быть от 1 до 50");
+        return;
+    }
+    if (!Number.isInteger(duration) || duration < 5 || duration > 120) {
+        alert("Длительность должна быть от 5 до 120 секунд");
+        return;
+    }
+
+    running = true;
+    stopRequested = false;
+    results = [];
+    samples = [];
+    completed = successful = failed = 0;
+    startedAt = performance.now();
+    lastSample = startedAt;
+
+    $("start").disabled = true;
+    $("stop").disabled = false;
+    $("status").textContent = "Тест выполняется...";
+
+    const endpoint = $("endpoint").value;
+    const deadline = startedAt + duration * 1000;
+
+    const monitor = setInterval(() => {
+        updateMetrics();
+
+        const now = performance.now();
+        const interval = (now - lastSample) / 1000;
+        const recent = samples.length ? samples[samples.length - 1].count : 0;
+        const currentCount = completed;
+        const previousCount = recent;
+        samples.push({
+            rps: interval > 0 ? (currentCount - previousCount) / interval : 0,
+            count: currentCount
+        });
+        lastSample = now;
+        drawChart();
+    }, 1000);
+
+    await Promise.all(
+        Array.from({length: concurrency}, () => worker(deadline, endpoint))
+    );
+
+    clearInterval(monitor);
+    updateMetrics();
+    drawChart();
+
+    running = false;
+    $("start").disabled = false;
+    $("stop").disabled = true;
+    $("status").textContent = stopRequested
+        ? "Тест остановлен пользователем"
+        : "Тестирование завершено";
+}
+
+$("start").addEventListener("click", startTest);
+
+$("stop").addEventListener("click", () => {
+    stopRequested = true;
+    $("status").textContent = "Остановка теста...";
+});
+</script>
+</body>
+</html>

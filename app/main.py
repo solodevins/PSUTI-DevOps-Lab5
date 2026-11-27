@@ -1,8 +1,10 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import __version__
@@ -13,6 +15,7 @@ from app.infrastructure.database import Database
 from app.presentation.api import router
 from app.presentation.errors import install_error_handlers
 from app.presentation.responses import ERROR_RESPONSES, HealthOut
+
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +61,12 @@ def create_app(settings: Settings | None = None):
     application.state.ready = False
     install_error_handlers(application)
     application.include_router(router)
+
+    @application.get("/load-test", include_in_schema=False)
+    def load_test():
+        return FileResponse(
+            Path(__file__).parent / "presentation" / "load_test.html"
+        )
 
     @application.get("/health/live", response_model=HealthOut, tags=["health"])
     def live():

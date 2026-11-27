@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgis/postgis:17-3.6
+    container_name: kazan-events-db
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_DB: ${PG_DB_NAME}
+      POSTGRES_USER: ${PG_USER_NAME}
+      POSTGRES_PASSWORD: ${PG_USER_PASSWORD}
+    volumes:
+      - kazan_events_data:/var/lib/postgresql/data
+    networks:
+      - kazan-events-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER_NAME} -d ${PG_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kazan-events-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PG_HOST: db
+      PG_PORT: 5432
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - kazan-events-network
+
+volumes:
+  kazan_events_data:
+
+networks:
+  kazan-events-network:
+    driver: bridge

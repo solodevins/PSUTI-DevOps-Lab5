@@ -24,6 +24,7 @@ exclude = ["app.tests*"]
 
 [tool.setuptools.package-data]
 "app.infrastructure" = ["migrations/*.sql"]
+"app.presentation" = ["load_test.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["app/tests"]
