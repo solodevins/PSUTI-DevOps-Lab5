@@ -16,7 +16,6 @@ from app.presentation.api import router
 from app.presentation.errors import install_error_handlers
 from app.presentation.responses import ERROR_RESPONSES, HealthOut
 
-
 logger = logging.getLogger(__name__)
 
 
