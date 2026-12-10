@@ -63,9 +63,7 @@ def create_app(settings: Settings | None = None):
 
     @application.get("/load-test", include_in_schema=False)
     def load_test():
-        return FileResponse(
-            Path(__file__).parent / "presentation" / "load_test.html"
-        )
+        return FileResponse(Path(__file__).parent / "presentation" / "load_test.html")
 
     @application.get("/health/live", response_model=HealthOut, tags=["health"])
     def live():
